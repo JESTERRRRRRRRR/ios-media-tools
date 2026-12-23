@@ -190,7 +190,7 @@ struct SettingsView: View {
                                 Text("MediaVault iOS")
                                     .font(.system(size: 13.5, weight: .semibold))
                                 Spacer()
-                                Text("v1.0.0 · SwiftUI Native")
+                                Text("v1.0.1 · SwiftUI Native")
                                     .font(.system(size: 12.5, design: .monospaced))
                                     .foregroundColor(MVTheme.subtleText(for: colorScheme))
                             }

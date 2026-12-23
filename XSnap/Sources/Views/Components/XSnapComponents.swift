@@ -91,18 +91,17 @@ struct ExtractedMediaCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Media Visual Preview
+            // Media Visual Preview (strictly bounded hit-test so tall images never overflow)
             ZStack(alignment: .topLeading) {
-                Group {
-                    if item.kind == .gif {
-                        ZStack {
-                            Color(hex: 0x120E1C)
-                            LoopingGIFPlayerView(urlString: item.rawURL)
-                        }
-                    } else {
-                        ZStack {
-                            Color(hex: 0x120E1C)
-                            if let url = URL(string: item.previewURL) {
+                Color(hex: 0x120E1C)
+                    .aspectRatio(previewAspectRatio, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .frame(maxHeight: 330)
+                    .overlay(
+                        Group {
+                            if item.kind == .gif {
+                                LoopingGIFPlayerView(urlString: item.rawURL)
+                            } else if let url = URL(string: item.previewURL) {
                                 AsyncImage(url: url) { phase in
                                     switch phase {
                                     case .success(let img):
@@ -121,17 +120,14 @@ struct ExtractedMediaCardView: View {
                                 }
                             }
                         }
+                        .allowsHitTesting(false)
+                    )
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        XSHaptics.light()
+                        onTapPreview()
                     }
-                }
-                .frame(maxWidth: .infinity)
-                .aspectRatio(previewAspectRatio, contentMode: .fill)
-                .frame(maxHeight: 330)
-                .clipped()
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    XSHaptics.light()
-                    onTapPreview()
-                }
 
                 // Top badges overlay
                 HStack(spacing: 6) {
@@ -181,6 +177,7 @@ struct ExtractedMediaCardView: View {
                     }
                 }
                 .padding(10)
+                .allowsHitTesting(false)
 
                 // Bottom-right size & zoom hint
                 VStack {
@@ -203,11 +200,14 @@ struct ExtractedMediaCardView: View {
                     }
                     .padding(10)
                 }
+                .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                    .allowsHitTesting(false)
             )
 
             // Alt text if present

@@ -104,7 +104,7 @@ struct ParsedVideoItem: Identifiable, Codable, Hashable {
 }
 
 struct ParseResultBundle: Identifiable {
-    let id = UUID()
+    var id: UUID = UUID()
     let originalInput: String
     let platform: MediaPlatform
     let engineUsed: String

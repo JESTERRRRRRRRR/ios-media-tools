@@ -12,7 +12,7 @@ on:
       runner:
         description: 'macOS runner label'
         required: false
-        default: 'macos-15-intel'
+        default: 'macos-15'
       release_tag:
         description: 'Optional GitHub Release tag to upload IPAs to (e.g. v1.0.0)'
         required: false
@@ -24,7 +24,7 @@ permissions:
 jobs:
   build-all:
     name: Build Unsigned IPAs
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
 
     steps:
       - name: Checkout repository

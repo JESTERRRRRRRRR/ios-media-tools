@@ -37,20 +37,21 @@ struct ExtractView: View {
                     VStack(spacing: 18) {
                         headerBar
                         inputCard
+                            .zIndex(10)
 
                         if isExtracting {
                             extractingCard
-                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                                .transition(.opacity)
                         }
 
                         if let err = errorText {
                             errorBanner(err)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
+                                .transition(.opacity)
                         }
 
                         if let record = currentRecord {
                             resultWorkspace(record: record)
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                                .zIndex(1)
                         } else if !isExtracting {
                             featureHighlightsCard
                         }
@@ -59,9 +60,17 @@ struct ExtractView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 36)
                 }
-                .scrollDismissesKeyboard(.interactively)
             }
             .navigationBarHidden(true)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        isFocused = false
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
             .fullScreenCover(item: $lightboxPayload) { payload in
                 ImageLightboxView(payload: payload)
             }
@@ -128,62 +137,81 @@ struct ExtractView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(XSTheme.subtleText(for: colorScheme))
                 Spacer()
-                if !inputText.isEmpty {
+                if !inputText.isEmpty || !extractedRecords.isEmpty {
                     Button {
-                        withAnimation {
-                            inputText = ""
-                            errorText = nil
-                        }
+                        inputText = ""
+                        errorText = nil
+                        isFocused = true
                         XSHaptics.light()
                     } label: {
-                        Label("清空", systemImage: "xmark.circle.fill")
-                            .font(.system(size: 12, weight: .medium))
+                        Label("清空输入", systemImage: "xmark.circle.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(XSTheme.subtleText(for: colorScheme))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
-            ZStack(alignment: .topLeading) {
-                if inputText.isEmpty {
-                    Text("粘贴一条或多条 X / Twitter 推文链接（如 https://x.com/xxx/status/...）\n自动识别所有原图、多图、引用推文图及 GIF 动图")
-                        .font(.system(size: 14))
-                        .foregroundColor(XSTheme.subtleText(for: colorScheme).opacity(0.75))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 12)
-                        .allowsHitTesting(false)
+            // Native multi-line TextField without nested UIScrollView gesture conflict
+            HStack(alignment: .top, spacing: 8) {
+                TextField(
+                    "粘贴一条或多条 X 推文链接（自动识别全部原图与 GIF）…",
+                    text: $inputText,
+                    axis: .vertical
+                )
+                .font(.system(size: 15))
+                .lineLimit(2...4)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .focused($isFocused)
+                .onSubmit {
+                    isFocused = false
+                    Task { await runExtraction() }
                 }
-
-                TextEditor(text: $inputText)
-                    .font(.system(size: 15))
-                    .focused($isFocused)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 74, maxHeight: 116)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(minHeight: 68, alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(XSTheme.elevatedBackground(for: colorScheme))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .strokeBorder(
-                                isFocused ? XSTheme.accentCoral.opacity(0.85) : XSTheme.cardBorder(for: colorScheme),
+                                isFocused ? XSTheme.accentCoral.opacity(0.9) : XSTheme.cardBorder(for: colorScheme),
                                 lineWidth: isFocused ? 1.5 : 1
                             )
                     )
             )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                isFocused = true
+            }
 
             HStack(spacing: 10) {
-                PasteButton(payloadType: String.self) { items in
-                    if let first = items.first, !first.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        inputText = first
-                        XSHaptics.light()
-                        Task { await runExtraction() }
+                Button {
+                    pasteFromClipboard(autoExtract: true)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.on.clipboard.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("粘贴")
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
                     }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: 50)
+                    .background(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .fill(XSTheme.gifBadgeGradient)
+                    )
                 }
-                .buttonBorderShape(.roundedRectangle(radius: 13))
-                .tint(XSTheme.accentViolet)
-                .controlSize(.large)
+                .buttonStyle(.plain)
+                .disabled(isExtracting)
 
                 Button {
                     isFocused = false
@@ -281,22 +309,26 @@ struct ExtractView: View {
             // Tweet author + batch control card
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
-                    ZStack {
-                        Circle().fill(XSTheme.elevatedBackground(for: colorScheme))
-                        if let avatar = record.authorAvatarURL, let url = URL(string: avatar) {
-                            AsyncImage(url: url) { phase in
-                                if case .success(let img) = phase {
-                                    img.resizable().scaledToFill()
+                    Color.clear
+                        .frame(width: 40, height: 40)
+                        .background(XSTheme.elevatedBackground(for: colorScheme))
+                        .overlay(
+                            Group {
+                                if let avatar = record.authorAvatarURL, let url = URL(string: avatar) {
+                                    AsyncImage(url: url) { phase in
+                                        if case .success(let img) = phase {
+                                            img.resizable().scaledToFill()
+                                        } else {
+                                            Image(systemName: "person.fill").foregroundColor(XSTheme.accentCoral)
+                                        }
+                                    }
                                 } else {
                                     Image(systemName: "person.fill").foregroundColor(XSTheme.accentCoral)
                                 }
                             }
-                        } else {
-                            Image(systemName: "person.fill").foregroundColor(XSTheme.accentCoral)
-                        }
-                    }
-                    .frame(width: 40, height: 40)
-                    .clipShape(Circle())
+                            .allowsHitTesting(false)
+                        )
+                        .clipShape(Circle())
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
@@ -482,6 +514,23 @@ struct ExtractView: View {
     }
 
     // MARK: - Actions
+
+    private func pasteFromClipboard(autoExtract: Bool) {
+        isFocused = false
+        let pb = UIPasteboard.general
+        let raw = (pb.string ?? pb.url?.absoluteString ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            XSHaptics.error()
+            XSnapToastCenter.shared.show("剪贴板为空，或未检测到可粘贴的链接", icon: "exclamationmark.triangle.fill", isError: true)
+            return
+        }
+        inputText = raw
+        errorText = nil
+        XSHaptics.light()
+        if autoExtract {
+            Task { await runExtraction() }
+        }
+    }
 
     private func runExtraction() async {
         let raw = inputText.trimmingCharacters(in: .whitespacesAndNewlines)

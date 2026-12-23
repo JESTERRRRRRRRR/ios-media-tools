@@ -153,21 +153,25 @@ struct HistoryView: View {
             XSHaptics.light()
         } label: {
             HStack(spacing: 12) {
-                ZStack {
-                    Color(hex: 0x120E1C)
-                    if let first = rec.items.first, let url = URL(string: first.previewURL) {
-                        AsyncImage(url: url) { phase in
-                            if case .success(let img) = phase {
-                                img.resizable().scaledToFill()
-                            } else {
-                                Image(systemName: first.kind == .gif ? "sparkles" : "photo")
-                                    .foregroundColor(.white.opacity(0.4))
+                Color(hex: 0x120E1C)
+                    .frame(width: 72, height: 72)
+                    .overlay(
+                        Group {
+                            if let first = rec.items.first, let url = URL(string: first.previewURL) {
+                                AsyncImage(url: url) { phase in
+                                    if case .success(let img) = phase {
+                                        img.resizable().scaledToFill()
+                                    } else {
+                                        Image(systemName: first.kind == .gif ? "sparkles" : "photo")
+                                            .foregroundColor(.white.opacity(0.4))
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                .frame(width: 72, height: 72)
-                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .allowsHitTesting(false)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .overlay(alignment: .bottomTrailing) {
                     if rec.items.count > 1 {
                         Text("\(rec.items.count)")

@@ -60,37 +60,43 @@ struct RemoteThumbnailView: View {
     var placeholderIcon: String = "film.fill"
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(hex: 0x162238), Color(hex: 0x0D1526)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+        Color.clear
+            .overlay(
+                ZStack {
+                    LinearGradient(
+                        colors: [Color(hex: 0x162238), Color(hex: 0x0D1526)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
 
-            if let str = urlString, let url = URL(string: str) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    case .failure:
+                    if let str = urlString, let url = URL(string: str) {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                            case .failure:
+                                Image(systemName: placeholderIcon)
+                                    .font(.system(size: 28, weight: .light))
+                                    .foregroundColor(Color.white.opacity(0.32))
+                            case .empty:
+                                ProgressView()
+                                    .tint(MVTheme.accentCyan)
+                            @unknown default:
+                                EmptyView()
+                            }
+                        }
+                    } else {
                         Image(systemName: placeholderIcon)
                             .font(.system(size: 28, weight: .light))
                             .foregroundColor(Color.white.opacity(0.32))
-                    case .empty:
-                        ProgressView()
-                            .tint(MVTheme.accentCyan)
-                    @unknown default:
-                        EmptyView()
                     }
                 }
-            } else {
-                Image(systemName: placeholderIcon)
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundColor(Color.white.opacity(0.32))
-            }
-        }
+            )
+            .clipped()
+            .contentShape(Rectangle())
+            .allowsHitTesting(false)
     }
 }
 

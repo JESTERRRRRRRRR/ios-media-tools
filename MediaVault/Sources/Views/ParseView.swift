@@ -3,7 +3,6 @@ import UIKit
 
 struct ParseView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject var downloadManager = DownloadManager.shared
     @ObservedObject var settings = AppSettingsStore.shared
 
     @State private var inputText: String = ""
@@ -42,33 +41,50 @@ struct ParseView: View {
                     VStack(spacing: 18) {
                         headerSection
                         inputCardSection
+                            .zIndex(10)
 
                         if isParsing {
                             parsingProgressCard
-                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                                .transition(.opacity)
                         }
 
                         if let err = errorMessage {
                             errorBanner(err)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
+                                .transition(.opacity)
                         }
 
                         if let bundle = resultBundle, let video = currentVideo {
                             parsedResultSection(bundle: bundle, video: video)
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        } else if !downloadManager.history.isEmpty && !isParsing {
-                            recentHistorySection
+                                .zIndex(1)
                         } else if !isParsing {
-                            quickTipsCard
+                            RecentHistorySection(
+                                onSelectURL: { url in
+                                    inputText = url
+                                    isInputFocused = false
+                                    Haptics.light()
+                                    Task { await triggerParse() }
+                                },
+                                emptyPlaceholder: {
+                                    quickTipsCard
+                                }
+                            )
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 36)
                 }
-                .scrollDismissesKeyboard(.interactively)
             }
             .navigationBarHidden(true)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        isInputFocused = false
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
             .sheet(item: $activePlayerItem) { media in
                 VideoPlayerSheet(media: media)
             }
@@ -133,62 +149,87 @@ struct ParseView: View {
 
                 Spacer()
 
-                if !inputText.isEmpty {
+                if !inputText.isEmpty || resultBundle != nil {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            inputText = ""
-                            errorMessage = nil
-                        }
+                        inputText = ""
+                        errorMessage = nil
+                        isInputFocused = true
                         Haptics.light()
                     } label: {
-                        Label("清空", systemImage: "xmark.circle.fill")
-                            .font(.system(size: 12, weight: .medium))
+                        Label("清空输入", systemImage: "xmark.circle.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(MVTheme.subtleText(for: colorScheme))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
-            ZStack(alignment: .topLeading) {
-                if inputText.isEmpty {
-                    Text("粘贴 X / Twitter 推文、Telegram 公开频道视频、B站、TikTok 或直链…\n支持直接粘贴整段分享文案，自动提取链接")
-                        .font(.system(size: 14))
-                        .foregroundColor(MVTheme.subtleText(for: colorScheme).opacity(0.75))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 12)
-                        .allowsHitTesting(false)
+            // Native multi-line TextField (no nested UIScrollView gesture conflict!)
+            HStack(alignment: .top, spacing: 8) {
+                TextField(
+                    "粘贴 X、Telegram、B站、TikTok 或直链（支持整段分享文案）…",
+                    text: $inputText,
+                    axis: .vertical
+                )
+                .font(.system(size: 15))
+                .lineLimit(2...4)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .focused($isInputFocused)
+                .onSubmit {
+                    isInputFocused = false
+                    Task { await triggerParse() }
                 }
-
-                TextEditor(text: $inputText)
-                    .font(.system(size: 15))
-                    .focused($isInputFocused)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 74, maxHeight: 116)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(minHeight: 68, alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(MVTheme.elevatedBackground(for: colorScheme))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .strokeBorder(
-                                isInputFocused ? MVTheme.accentBlue.opacity(0.85) : MVTheme.cardBorder(for: colorScheme),
+                                isInputFocused ? MVTheme.accentBlue.opacity(0.9) : MVTheme.cardBorder(for: colorScheme),
                                 lineWidth: isInputFocused ? 1.5 : 1
                             )
                     )
             )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                isInputFocused = true
+            }
 
             HStack(spacing: 10) {
-                PasteButton(payloadType: String.self) { items in
-                    if let first = items.first, !first.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        inputText = first
-                        Haptics.light()
-                        Task { await triggerParse() }
+                Button {
+                    pasteFromClipboard(autoParse: true)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.on.clipboard.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("粘贴")
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
                     }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: 50)
+                    .background(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(hex: 0x0891B2), Color(hex: 0x06B6D4)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    )
                 }
-                .buttonBorderShape(.roundedRectangle(radius: 13))
-                .tint(MVTheme.accentCyan)
-                .controlSize(.large)
+                .buttonStyle(.plain)
+                .disabled(isParsing)
 
                 Button {
                     isInputFocused = false
@@ -263,17 +304,35 @@ struct ParseView: View {
 
     private func parsedResultSection(bundle: ParseResultBundle, video: ParsedVideoItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Multi-video switcher
+            // Top bar with close/reset button & multi-video switcher
+            HStack {
+                Text("解析结果")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(MVTheme.accentCyan)
+                Spacer()
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        resultBundle = nil
+                        selectedVariantID = nil
+                        selectedVideoIndex = 0
+                    }
+                    Haptics.light()
+                } label: {
+                    Label("收起", systemImage: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(MVTheme.subtleText(for: colorScheme))
+                }
+                .buttonStyle(.plain)
+            }
+
             if bundle.videos.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(bundle.videos.enumerated()), id: \.element.id) { idx, item in
                             let isSelected = idx == selectedVideoIndex
                             Button {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
-                                    selectedVideoIndex = idx
-                                    selectPreferredVariant(for: item)
-                                }
+                                selectedVideoIndex = idx
+                                selectPreferredVariant(for: item)
                                 Haptics.light()
                             } label: {
                                 HStack(spacing: 6) {
@@ -290,25 +349,23 @@ struct ParseView: View {
                                         .fill(isSelected ? AnyShapeStyle(MVTheme.primaryGradient) : AnyShapeStyle(MVTheme.elevatedBackground(for: colorScheme)))
                                 )
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
             }
 
-            // Video Preview Card
-            ZStack(alignment: .bottomLeading) {
+            // Video Preview Card (strictly bounded hit-testing so scaledToFill never overflows onto input card)
+            ZStack {
                 RemoteThumbnailView(urlString: video.thumbnailURL)
-                    .frame(height: 204)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
 
                 LinearGradient(
-                    colors: [Color.black.opacity(0.75), Color.black.opacity(0.18), Color.black.opacity(0.28)],
+                    colors: [Color.black.opacity(0.76), Color.black.opacity(0.16), Color.black.opacity(0.32)],
                     startPoint: .bottom,
                     endPoint: .top
                 )
+                .allowsHitTesting(false)
 
-                // Top badges
                 VStack {
                     HStack {
                         PlatformBadge(platform: video.platform)
@@ -332,13 +389,48 @@ struct ParseView: View {
                             .padding(.vertical, 4)
                             .background(Capsule().fill(Color.black.opacity(0.55)))
                     }
+                    .allowsHitTesting(false)
+
                     Spacer()
+
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(video.title)
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                                .lineLimit(2)
+
+                            HStack(spacing: 6) {
+                                Text(video.author)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.82))
+                                if let handle = video.authorHandle, !handle.isEmpty {
+                                    Text("· \(handle)")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.white.opacity(0.65))
+                                }
+                            }
+                        }
+
+                        Spacer()
+
+                        if let dur = video.durationSeconds, dur > 0 {
+                            Text(Formatters.durationString(dur))
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.72)))
+                        }
+                    }
+                    .allowsHitTesting(false)
                 }
                 .padding(12)
 
                 // Center Play Preview Button
                 if let variant = currentVariant, let playURL = URL(string: variant.url) {
                     Button {
+                        isInputFocused = false
                         Haptics.light()
                         activePlayerItem = PlayableMediaItem(
                             title: video.title,
@@ -355,53 +447,23 @@ struct ParseView: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+                        .background(Color.black.opacity(0.62), in: Capsule(style: .continuous))
                         .overlay(
                             Capsule(style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.32), lineWidth: 1)
                         )
-                        .shadow(color: .black.opacity(0.35), radius: 12, x: 0, y: 4)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .buttonStyle(.plain)
                 }
-
-                // Bottom metadata overlay
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(video.title)
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(.white)
-                            .lineLimit(2)
-
-                        HStack(spacing: 6) {
-                            Text(video.author)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.white.opacity(0.82))
-                            if let handle = video.authorHandle, !handle.isEmpty {
-                                Text("· \(handle)")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.white.opacity(0.65))
-                            }
-                        }
-                    }
-
-                    Spacer()
-
-                    if let dur = video.durationSeconds, dur > 0 {
-                        Text(Formatters.durationString(dur))
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.72)))
-                    }
-                }
-                .padding(12)
             }
+            .frame(maxWidth: .infinity)
+            .frame(height: 204)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                    .allowsHitTesting(false)
             )
 
             // Quality Selector
@@ -419,9 +481,7 @@ struct ParseView: View {
                     ForEach(video.variants) { variant in
                         let isSelected = currentVariant?.id == variant.id
                         Button {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
-                                selectedVariantID = variant.id
-                            }
+                            selectedVariantID = variant.id
                             Haptics.light()
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
@@ -487,7 +547,8 @@ struct ParseView: View {
             if let variant = currentVariant {
                 VStack(spacing: 10) {
                     Button {
-                        downloadManager.startDownload(video: video, variant: variant)
+                        isInputFocused = false
+                        DownloadManager.shared.startDownload(video: video, variant: variant)
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "arrow.down.to.line.circle.fill")
@@ -520,6 +581,7 @@ struct ParseView: View {
                                     )
                             )
                         }
+                        .buttonStyle(.plain)
 
                         Button {
                             if let url = URL(string: variant.url) {
@@ -543,73 +605,12 @@ struct ParseView: View {
                                     )
                             )
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
         }
         .mvGlassCard(cornerRadius: 22, padding: 16)
-    }
-
-    // MARK: - Recent History & Tips
-
-    private var recentHistorySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("最近解析")
-                    .font(.system(size: 15, weight: .bold))
-                Spacer()
-                Button("清空") {
-                    downloadManager.clearHistory()
-                }
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(MVTheme.subtleText(for: colorScheme))
-            }
-
-            ForEach(downloadManager.history.prefix(6)) { item in
-                Button {
-                    inputText = item.url
-                    Haptics.light()
-                    Task { await triggerParse() }
-                } label: {
-                    HStack(spacing: 12) {
-                        RemoteThumbnailView(urlString: item.thumbnailURL)
-                            .frame(width: 68, height: 46)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundColor(.primary)
-                                .lineLimit(1)
-                            HStack(spacing: 6) {
-                                PlatformBadge(platform: item.platform)
-                                if item.videoCount > 1 {
-                                    Text("\(item.videoCount) 个视频")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(MVTheme.subtleText(for: colorScheme))
-                                }
-                            }
-                        }
-
-                        Spacer()
-
-                        Image(systemName: "arrow.up.left.circle.fill")
-                            .font(.system(size: 18))
-                            .foregroundColor(MVTheme.accentBlue.opacity(0.8))
-                    }
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .fill(MVTheme.cardBackground(for: colorScheme))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                    .strokeBorder(MVTheme.cardBorder(for: colorScheme), lineWidth: 1)
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
     }
 
     private var quickTipsCard: some View {
@@ -619,7 +620,7 @@ struct ParseView: View {
                 .foregroundColor(MVTheme.accentCyan)
 
             VStack(alignment: .leading, spacing: 9) {
-                tipRow(icon: "doc.on.clipboard", text: "点「粘贴」按钮可直接免弹窗读取剪贴板并自动开跑解析")
+                tipRow(icon: "doc.on.clipboard", text: "点「粘贴」按钮可直接读取剪贴板中的链接或文案并自动解析")
                 tipRow(icon: "paperplane.fill", text: "Telegram 支持公开频道/群组的视频帖子（t.me/频道/编号）")
                 tipRow(icon: "square.stack.3d.up.fill", text: "X 推文含多个视频或引用推文视频时，会自动分标签全部列出")
                 tipRow(icon: "folder.fill", text: "下载完成的视频会自动同步到系统“文件”App 的 MediaVault 目录")
@@ -644,15 +645,30 @@ struct ParseView: View {
 
     // MARK: - Actions
 
+    private func pasteFromClipboard(autoParse: Bool) {
+        isInputFocused = false
+        let pb = UIPasteboard.general
+        let raw = (pb.string ?? pb.url?.absoluteString ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            Haptics.error()
+            ToastCenter.shared.show("剪贴板为空，或未检测到可粘贴的链接", icon: "exclamationmark.triangle.fill", isError: true)
+            return
+        }
+        inputText = raw
+        errorMessage = nil
+        Haptics.light()
+        if autoParse {
+            Task { await triggerParse() }
+        }
+    }
+
     private func triggerParse() async {
         let raw = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
 
-        withAnimation(.easeInOut(duration: 0.2)) {
-            isParsing = true
-            errorMessage = nil
-            statusMessage = "准备解析…"
-        }
+        isParsing = true
+        errorMessage = nil
+        statusMessage = "准备解析…"
 
         do {
             let bundle = try await VideoParserService.shared.parse(rawInput: raw) { stage in
@@ -661,36 +677,25 @@ struct ParseView: View {
                 }
             }
 
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
-                self.resultBundle = bundle
-                self.selectedVideoIndex = 0
-                if let first = bundle.videos.first {
-                    self.selectPreferredVariant(for: first)
-                }
-                self.isParsing = false
+            self.resultBundle = bundle
+            self.selectedVideoIndex = 0
+            if let first = bundle.videos.first {
+                self.selectPreferredVariant(for: first)
             }
+            self.isParsing = false
 
-            downloadManager.recordHistory(bundle: bundle)
+            DownloadManager.shared.recordHistory(bundle: bundle)
             Haptics.success()
 
-            // Asynchronously probe exact Content-Length for variants missing file size
+            // Asynchronously probe exact Content-Length in-place without rebuilding bundle identity
+            let targetID = bundle.id
             let probedVideos = await VideoParserService.shared.probeMissingSizes(for: bundle.videos)
-            if self.resultBundle?.id == bundle.id {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    self.resultBundle = ParseResultBundle(
-                        originalInput: bundle.originalInput,
-                        platform: bundle.platform,
-                        engineUsed: bundle.engineUsed,
-                        videos: probedVideos,
-                        note: bundle.note
-                    )
-                }
+            if self.resultBundle?.id == targetID {
+                self.resultBundle?.videos = probedVideos
             }
         } catch {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                self.isParsing = false
-                self.errorMessage = error.localizedDescription
-            }
+            self.isParsing = false
+            self.errorMessage = error.localizedDescription
             Haptics.error()
         }
     }
@@ -710,6 +715,77 @@ struct ParseView: View {
             selectedVariantID = preferred?.id
         case .dataSaver:
             selectedVariantID = videoVariants.last?.id
+        }
+    }
+}
+
+/// Isolated subview so DownloadManager progress ticks never re-render the ParseView input card!
+private struct RecentHistorySection<EmptyContent: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var downloadManager = DownloadManager.shared
+    let onSelectURL: (String) -> Void
+    @ViewBuilder let emptyPlaceholder: () -> EmptyContent
+
+    var body: some View {
+        if downloadManager.history.isEmpty {
+            emptyPlaceholder()
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("最近解析")
+                        .font(.system(size: 15, weight: .bold))
+                    Spacer()
+                    Button("清空") {
+                        downloadManager.clearHistory()
+                    }
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(MVTheme.subtleText(for: colorScheme))
+                }
+
+                ForEach(downloadManager.history.prefix(6)) { item in
+                    Button {
+                        onSelectURL(item.url)
+                    } label: {
+                        HStack(spacing: 12) {
+                            RemoteThumbnailView(urlString: item.thumbnailURL)
+                                .frame(width: 68, height: 46)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(.primary)
+                                    .lineLimit(1)
+                                HStack(spacing: 6) {
+                                    PlatformBadge(platform: item.platform)
+                                    if item.videoCount > 1 {
+                                        Text("\(item.videoCount) 个视频")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(MVTheme.subtleText(for: colorScheme))
+                                    }
+                                }
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "arrow.up.left.circle.fill")
+                                .font(.system(size: 18))
+                                .foregroundColor(MVTheme.accentBlue.opacity(0.8))
+                        }
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(MVTheme.cardBackground(for: colorScheme))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                        .strokeBorder(MVTheme.cardBorder(for: colorScheme), lineWidth: 1)
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 }
