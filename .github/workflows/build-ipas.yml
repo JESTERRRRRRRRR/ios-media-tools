@@ -35,8 +35,12 @@ jobs:
           xcodebuild -version
           xcode-select -p
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen (prebuilt universal binary)
+        run: |
+          curl -sSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o /tmp/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen_pkg
+          (cd /tmp/xcodegen_pkg/xcodegen && sudo ./install.sh)
+          xcodegen --version
 
       - name: Build & Package Selected IPAs
         env:
