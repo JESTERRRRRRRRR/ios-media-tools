@@ -2,7 +2,6 @@ name: Build Unsigned iOS IPAs
 
 on:
   push:
-    branches: [ main, master ]
     tags: [ 'v*' ]
   workflow_dispatch:
 
@@ -10,21 +9,15 @@ permissions:
   contents: write
 
 jobs:
-  build-ipa:
-    name: Build ${{ matrix.app }} IPA
-    runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        app:
-          - MediaVault
-          - XSnap
+  build-all:
+    name: Build MediaVault & XSnap IPAs
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode
+      - name: Show Xcode environment
         run: |
           xcodebuild -version
           xcode-select -p
@@ -32,58 +25,60 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Generate Xcode project (${{ matrix.app }})
-        working-directory: ${{ matrix.app }}
-        run: xcodegen generate
-
-      - name: Build unsigned Release app for iOS ARM64
-        working-directory: ${{ matrix.app }}
+      - name: Build & Package MediaVault and XSnap IPAs
         run: |
-          xcodebuild \
-            -project "${{ matrix.app }}.xcodeproj" \
-            -scheme "${{ matrix.app }}" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            AD_HOC_CODE_SIGNING_ALLOWED=NO \
-            clean build
+          set -euo pipefail
+          mkdir -p dist-ipas
 
-      - name: Package unsigned IPA
-        working-directory: ${{ matrix.app }}
-        run: |
-          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/${{ matrix.app }}.app"
-          test -d "$APP_PATH"
-          rm -rf build/ipa
-          mkdir -p build/ipa/Payload
-          cp -R "$APP_PATH" "build/ipa/Payload/${{ matrix.app }}.app"
-          (cd build/ipa && zip -r -9 "../../${{ matrix.app }}-unsigned.ipa" Payload)
-          ls -lh "${{ matrix.app }}-unsigned.ipa"
+          for APP in MediaVault XSnap; do
+            echo "========================================"
+            echo "  Building ${APP}"
+            echo "========================================"
+            pushd "${APP}"
+            xcodegen generate
+            xcodebuild \
+              -project "${APP}.xcodeproj" \
+              -scheme "${APP}" \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              AD_HOC_CODE_SIGNING_ALLOWED=NO \
+              clean build
 
-      - name: Upload ${{ matrix.app }} IPA Artifact
+            APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/${APP}.app"
+            test -d "$APP_PATH"
+            rm -rf build/ipa
+            mkdir -p build/ipa/Payload
+            cp -R "$APP_PATH" "build/ipa/Payload/${APP}.app"
+            (cd build/ipa && zip -r -9 "../../../dist-ipas/${APP}-unsigned.ipa" Payload)
+            popd
+          done
+
+          ls -lh dist-ipas/
+
+      - name: Upload MediaVault IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.app }}-unsigned-ipa
-          path: ${{ matrix.app }}/${{ matrix.app }}-unsigned.ipa
+          name: MediaVault-unsigned-ipa
+          path: dist-ipas/MediaVault-unsigned.ipa
           retention-days: 90
 
-  publish-release:
-    name: Publish IPAs to GitHub Release
-    needs: build-ipa
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
-    steps:
-      - name: Download all IPA artifacts
-        uses: actions/download-artifact@v4
+      - name: Upload XSnap IPA Artifact
+        uses: actions/upload-artifact@v4
         with:
-          path: release-ipas
-          merge-multiple: true
+          name: XSnap-unsigned-ipa
+          path: dist-ipas/XSnap-unsigned.ipa
+          retention-days: 90
 
-      - name: Create GitHub Release with direct IPA downloads
+      - name: Publish IPAs to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: release-ipas/*.ipa
+          files: |
+            dist-ipas/MediaVault-unsigned.ipa
+            dist-ipas/XSnap-unsigned.ipa
           generate_release_notes: true
